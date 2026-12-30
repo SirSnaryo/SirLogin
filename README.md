@@ -2,7 +2,9 @@
 
 Login plugin for offline-mode Minecraft servers. Password accounts, premium autologin, and chat or dialog login screens.
 
-![Supported servers and versions](assets/supported.svg)
+![Supported platforms: Purpur, Paper, Spigot, Bukkit](assets/supported.svg)
+
+![Features](assets/features.svg)
 
 ## Supported
 
@@ -51,4 +53,4 @@ mvn clean package
 
 Output: `target/SirLogin-1.0.jar`
 
-Purpur icon from [selfh.st/icons](https://github.com/selfhst/icons) (CC BY 4.0).
+Platform icons from [selfh.st/icons](https://github.com/selfhst/icons) (CC BY 4.0).

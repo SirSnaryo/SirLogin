@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="752" height="112" viewBox="0 0 752 112" role="img" aria-label="Dialog or chat login, premium autologin with PacketEvents, skins with SkinsRestorer, SQLite accounts">
+  <rect width="752" height="112" rx="14" fill="#191724" stroke="#3a3352" stroke-width="2"/>
+  <g font-family="system-ui,Segoe UI,sans-serif">
+    <text x="24" y="40" font-size="14" font-weight="700" fill="#25b8ff">LOGIN</text>
+    <text x="24" y="66" font-size="15" fill="#f3f0ff">Dialog / Chat</text>
+    <text x="24" y="88" font-size="12" fill="#8c83a8">Paper dialogs, chat everywhere</text>
+    <text x="210" y="40" font-size="14" font-weight="700" fill="#fa02ff">PREMIUM</text>
+    <text x="210" y="66" font-size="15" fill="#f3f0ff">Autologin</text>
+    <text x="210" y="88" font-size="12" fill="#8c83a8">Needs PacketEvents (MC 26.3-)</text>
+    <text x="396" y="40" font-size="14" font-weight="700" fill="#5ee6a8">SKINS</text>
+    <text x="396" y="66" font-size="15" fill="#f3f0ff">SkinsRestorer</text>
+    <text x="396" y="88" font-size="12" fill="#8c83a8">For offline-mode servers</text>
+    <text x="582" y="40" font-size="14" font-weight="700" fill="#ffc857">ACCOUNTS</text>
+    <text x="582" y="66" font-size="15" fill="#f3f0ff">SQLite / MySQL</text>
+    <text x="582" y="88" font-size="12" fill="#8c83a8">plugins/SirLogin/accounts.db</text>
+  </g>
+</svg>
