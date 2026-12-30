@@ -1,0 +1,13 @@
+type: sqlite
+
+sqlite:
+  file: accounts.db
+
+mysql:
+  host: localhost
+  port: 3306
+  database: sirlogin
+  username: root
+  password: ''
+  table: sirlogin_accounts
+  ssl: false

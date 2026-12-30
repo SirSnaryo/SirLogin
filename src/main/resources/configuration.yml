@@ -1,0 +1,61 @@
+setup:
+  completed: false
+
+interface:
+  mode: dialog
+  dialog-timing: before-join
+
+password:
+  min-length: 6
+  max-length: 30
+  require-letter: false
+  require-number: false
+  require-symbol: false
+  blocked:
+    - '123456'
+    - '12345'
+    - '12345678'
+    - '123456789'
+    - '1234567890'
+    - 'password'
+    - 'password1'
+    - 'qwerty'
+    - 'qwerty123'
+    - '123123'
+    - 'abc123'
+    - 'admin123'
+    - 'minecraft'
+    - 'iloveyou'
+
+login:
+  timeout-seconds: 60
+  max-attempts: 3
+  reminder-seconds: 5
+  session-minutes: 0
+  max-accounts-per-ip: 3
+  allowed-commands: []
+
+join-location:
+  mode: normal
+
+commands:
+  after-login: []
+  after-register: []
+
+join:
+  freeze: true
+  blindness: true
+  title: true
+
+sounds:
+  prompt: 'minecraft:block.note_block.pling'
+  success: 'minecraft:entity.player.levelup'
+  wrong: 'minecraft:entity.villager.no'
+
+premium:
+  enabled: true
+  use-premium-uuid: true
+  kick-if-mojang-unreachable: true
+
+bedrock:
+  skip-authentication: true

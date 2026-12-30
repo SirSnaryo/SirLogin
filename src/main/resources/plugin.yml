@@ -1,0 +1,42 @@
+name: SirLogin
+version: '1.0'
+author: SirSnaryo
+main: xyz.sirsnaryo.sirlogin.SirLogin
+api-version: '1.21.11'
+softdepend: [packetevents, ViaVersion]
+
+commands:
+  login:
+    aliases: [l]
+    permission: sirlogin.login
+  register:
+    aliases: [reg]
+    permission: sirlogin.register
+  changepassword:
+    permission: sirlogin.changepassword
+  logout:
+    permission: sirlogin.logout
+  loginadmin:
+    aliases: [sirlogin]
+
+permissions:
+  sirlogin.login:
+    default: true
+  sirlogin.register:
+    default: true
+  sirlogin.changepassword:
+    default: true
+  sirlogin.logout:
+    default: true
+  sirlogin.admin:
+    default: op
+    children:
+      sirlogin.admin.reload: true
+      sirlogin.admin.forcelogin: true
+      sirlogin.admin.forcelogout: true
+      sirlogin.admin.changepassword: true
+      sirlogin.admin.register: true
+      sirlogin.admin.unregister: true
+      sirlogin.admin.info: true
+      sirlogin.admin.setspawn: true
+      sirlogin.admin.delspawn: true
