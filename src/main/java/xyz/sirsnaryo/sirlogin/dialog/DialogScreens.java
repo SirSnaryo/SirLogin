@@ -41,7 +41,7 @@ public final class DialogScreens implements Listener {
     private static final Key SUBMIT = Key.key("sirlogin", "submit");
     private static final Key LEAVE = Key.key("sirlogin", "leave");
 
-    private record Answer(String password, String confirm) {
+    private record Answer(String password, String confirm, String code) {
     }
 
     private final JavaPlugin plugin;
@@ -63,7 +63,7 @@ public final class DialogScreens implements Listener {
 
     public void open(Player player, String prompt, String error) {
         if (supported(player.getUniqueId())) {
-            player.showDialog(build(prompt, error));
+            player.showDialog(build(prompt, error, player.getName()));
         }
     }
 
@@ -79,11 +79,14 @@ public final class DialogScreens implements Listener {
         return ActionButton.builder(text(label)).action(DialogAction.customClick(action, null)).build();
     }
 
-    private Dialog build(String kind, String error) {
+    private Dialog build(String kind, String error, String name) {
         List<DialogInput> inputs = new ArrayList<>();
         inputs.add(DialogInput.text("password", text("dialog-password")).maxLength(64).build());
         if (kind.equals("register")) {
             inputs.add(DialogInput.text("confirm", text("dialog-confirm")).maxLength(64).build());
+        }
+        if (kind.equals("login") && store.get(name) != null && !store.get(name).totp().isEmpty()) {
+            inputs.add(DialogInput.text("code", text("dialog-code")).maxLength(6).build());
         }
         List<DialogBody> body = error == null ? List.of() : List.of(DialogBody.plainMessage(text(error)));
         DialogBase base = DialogBase.builder(text("dialog-" + kind))
@@ -112,19 +115,23 @@ public final class DialogScreens implements Listener {
             while (true) {
                 CompletableFuture<Answer> future = new CompletableFuture<>();
                 waiting.put(id, future);
-                connection.getAudience().showDialog(build(registered ? "login" : "register", error));
+                connection.getAudience().showDialog(build(registered ? "login" : "register", error, name));
                 Answer answer = future.get(deadline - System.currentTimeMillis(), TimeUnit.MILLISECONDS);
                 if (answer == null) {
                     connection.disconnect(text("must-login"));
                     return;
                 }
-                error = registered ? auth.tryLogin(name, ip, answer.password())
+                error = registered ? auth.tryLogin(name, ip, answer.password(), answer.code())
                         : auth.tryRegister(name, ip, answer.password(), answer.confirm());
                 if (error == null) {
                     auth.passedBeforeJoin(name, address, !registered);
                     return;
                 }
-                if (error.equals("wrong-password")
+                if (error.equals("locked-out")) {
+                    connection.disconnect(text(error));
+                    return;
+                }
+                if (error.startsWith("wrong-")
                         && ++attempts >= settings.config().getInt("login.max-attempts", 3)) {
                     connection.disconnect(text("too-many-attempts"));
                     return;
@@ -151,16 +158,17 @@ public final class DialogScreens implements Listener {
             CompletableFuture<Answer> future = waiting.get(connection.getProfile().getId());
             if (future == null) return;
             future.complete(key.equals(LEAVE) || view == null ? null
-                    : new Answer(read(view, "password"), read(view, "confirm")));
+                    : new Answer(read(view, "password"), read(view, "confirm"), read(view, "code")));
         } else if (event.getCommonConnection() instanceof PlayerGameConnection connection) {
             Player player = connection.getPlayer();
             boolean leave = key.equals(LEAVE) || view == null;
             String password = leave ? "" : read(view, "password");
             String confirm = leave ? "" : read(view, "confirm");
+            String code = leave ? "" : read(view, "code");
             Bukkit.getScheduler().runTask(plugin, () -> {
                 if (!player.isOnline() || !auth.isLocked(player)) return;
                 if (leave) player.kickPlayer(settings.text("must-login"));
-                else if (store.get(player.getName()) != null) auth.login(player, password);
+                else if (store.get(player.getName()) != null) auth.login(player, password, code);
                 else auth.register(player, password, confirm);
             });
         }

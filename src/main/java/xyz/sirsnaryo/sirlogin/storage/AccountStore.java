@@ -57,6 +57,8 @@ public final class AccountStore {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + table + " (name_key VARCHAR(32) PRIMARY KEY, "
                     + "name VARCHAR(32) NOT NULL, password VARCHAR(255) NOT NULL, premium SMALLINT NOT NULL, "
                     + "register_ip VARCHAR(45) NOT NULL, last_ip VARCHAR(45) NOT NULL, last_login BIGINT NOT NULL)");
+            addColumn(statement, "totp", "VARCHAR(64)");
+            addColumn(statement, "recovery", "VARCHAR(255)");
             try (ResultSet rows = statement.executeQuery("SELECT * FROM " + table)) {
                 while (rows.next()) accounts.put(rows.getString("name_key"), read(rows));
             }
@@ -66,9 +68,19 @@ public final class AccountStore {
             var a = old.getConfigurationSection(key);
             if (a == null || accounts.containsKey(key)) continue;
             put(new Account(a.getString("name", key), a.getString("password", ""), a.getBoolean("premium"),
-                    a.getString("register-ip", ""), a.getString("last-ip", ""), a.getLong("last-login")));
+                    a.getString("register-ip", ""), a.getString("last-ip", ""), a.getLong("last-login"), "", ""));
         }
         plugin.getLogger().info("Imported old accounts. The old file is database-old.yml.");
+    }
+
+    private void addColumn(Statement statement, String name, String type) throws SQLException {
+        try (ResultSet columns = statement.executeQuery("SELECT * FROM " + table + " WHERE 1 = 0")) {
+            var meta = columns.getMetaData();
+            for (int i = 1; i <= meta.getColumnCount(); i++) {
+                if (meta.getColumnName(i).equalsIgnoreCase(name)) return;
+            }
+        }
+        statement.executeUpdate("ALTER TABLE " + table + " ADD COLUMN " + name + " " + type + " NOT NULL DEFAULT ''");
     }
 
     private void configure(YamlConfiguration yaml) throws SQLException {
@@ -97,7 +109,8 @@ public final class AccountStore {
 
     private static Account read(ResultSet row) throws SQLException {
         return new Account(row.getString("name"), row.getString("password"), row.getInt("premium") == 1,
-                row.getString("register_ip"), row.getString("last_ip"), row.getLong("last_login"));
+                row.getString("register_ip"), row.getString("last_ip"), row.getLong("last_login"),
+                row.getString("totp"), row.getString("recovery"));
     }
 
     public boolean refresh(String name) {
@@ -131,8 +144,9 @@ public final class AccountStore {
         String key = key(a.name());
         accounts.put(key, a);
         database.execute(() -> update("REPLACE INTO " + table + " (name_key, name, password, premium, "
-                        + "register_ip, last_ip, last_login) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                key, a.name(), a.hash(), a.premium() ? 1 : 0, a.registerIp(), a.lastIp(), a.lastLogin()));
+                        + "register_ip, last_ip, last_login, totp, recovery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                key, a.name(), a.hash(), a.premium() ? 1 : 0, a.registerIp(), a.lastIp(), a.lastLogin(),
+                a.totp(), a.recovery()));
     }
 
     public boolean remove(String name) {

@@ -75,6 +75,14 @@ public final class Settings {
         return button;
     }
 
+    public void copy(Player player, String key, String value) {
+        TextComponent message = new TextComponent(TextComponent.fromLegacyText(text(key).replace("%value%", value)));
+        message.setClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, value));
+        message.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                new Text(TextComponent.fromLegacyText(text("copy-hint")))));
+        player.spigot().sendMessage(message);
+    }
+
     public int minPassword() {
         return Math.max(1, Math.min(30, config.getInt("password.min-length", 6)));
     }

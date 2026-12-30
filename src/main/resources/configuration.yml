@@ -1,5 +1,22 @@
 setup:
   completed: false
+  require-code: true
+
+proxy:
+  enabled: false
+
+security:
+  lockout:
+    max-failures: 8
+    minutes: 10
+  join-limit:
+    seconds: 10
+    per-ip: 4
+    global: 40
+    max-online-per-ip: 3
+  hide-players: true
+  hide-inventory: true
+  hide-join-messages: true
 
 interface:
   mode: dialog

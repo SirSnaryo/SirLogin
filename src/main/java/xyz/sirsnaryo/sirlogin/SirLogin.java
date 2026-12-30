@@ -11,6 +11,7 @@ import xyz.sirsnaryo.sirlogin.dialog.DialogScreens;
 import xyz.sirsnaryo.sirlogin.listener.ConnectionListener;
 import xyz.sirsnaryo.sirlogin.listener.ProtectionListener;
 import xyz.sirsnaryo.sirlogin.premium.PremiumListener;
+import xyz.sirsnaryo.sirlogin.security.InventoryHider;
 import xyz.sirsnaryo.sirlogin.storage.AccountStore;
 
 import java.util.logging.Level;
@@ -19,6 +20,7 @@ public final class SirLogin extends JavaPlugin {
     private AccountStore store;
     private AuthService auth;
     private PremiumListener premium;
+    private InventoryHider inventory;
 
     @Override
     public void onEnable() {
@@ -41,7 +43,8 @@ public final class SirLogin extends JavaPlugin {
         auth.useSetup(wizard);
         AdminCommand admin = new AdminCommand(this, settings, store, auth, applyPremium);
         Commands commands = new Commands(settings, store, auth, wizard, admin);
-        for (String name : new String[]{"login", "register", "changepassword", "logout"}) {
+        for (String name : new String[]{"login", "register", "changepassword", "logout",
+                "unregister", "2fa", "recovery", "recover"}) {
             getCommand(name).setExecutor(commands);
             getCommand(name).setTabCompleter(commands);
         }
@@ -52,6 +55,8 @@ public final class SirLogin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(commands, this);
         getServer().getPluginManager().registerEvents(new ConnectionListener(settings, store, auth, paper), this);
         getServer().getPluginManager().registerEvents(new ProtectionListener(settings, auth), this);
+        getServer().getPluginManager().registerEvents(auth.hider(), this);
+        if (getServer().getPluginManager().isPluginEnabled("packetevents")) startInventoryHider();
         startPremium(settings);
         Bukkit.getOnlinePlayers().forEach(auth::join);
     }
@@ -71,10 +76,16 @@ public final class SirLogin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(dialogs, this);
     }
 
+    private void startInventoryHider() {
+        inventory = new InventoryHider(auth::isLocked);
+        auth.hider().useInventoryHider(inventory::clear);
+    }
+
     private void startPremium(Settings settings) {
         if (premium != null) premium.stop();
         premium = null;
-        if (!settings.config().getBoolean("premium.enabled", true)) return;
+        if (!settings.config().getBoolean("premium.enabled", true)
+                || settings.config().getBoolean("proxy.enabled")) return;
         if (Bukkit.getOnlineMode()) {
             getLogger().warning("online-mode=true, premium autologin is not needed and stays off.");
         } else if (!getServer().getPluginManager().isPluginEnabled("packetevents")) {
@@ -88,6 +99,8 @@ public final class SirLogin extends JavaPlugin {
     public void onDisable() {
         if (premium != null) premium.stop();
         if (auth != null) auth.shutdown();
+        if (inventory != null) inventory.stop();
+        inventory = null;
         if (store != null) store.shutdown();
         getServer().getScheduler().cancelTasks(this);
         premium = null;

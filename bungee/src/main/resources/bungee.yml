@@ -1,0 +1,4 @@
+name: SirLogin
+version: '1.1'
+author: SirSnaryo
+main: xyz.sirsnaryo.sirlogin.bungee.SirLoginBungee

@@ -9,11 +9,14 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import xyz.sirsnaryo.sirlogin.auth.AuthMeImport;
 import xyz.sirsnaryo.sirlogin.auth.AuthService;
 import xyz.sirsnaryo.sirlogin.config.Settings;
 import xyz.sirsnaryo.sirlogin.storage.Account;
 import xyz.sirsnaryo.sirlogin.storage.AccountStore;
 
+import java.io.File;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -21,7 +24,7 @@ import java.util.logging.Level;
 
 public final class AdminCommand implements TabExecutor, Listener {
     private static final List<String> ACTIONS = List.of("reload", "forcelogin", "forcelogout", "changepassword",
-            "register", "unregister", "info", "setspawn", "delspawn");
+            "register", "unregister", "info", "setspawn", "delspawn", "import");
 
     private final JavaPlugin plugin;
     private final Settings settings;
@@ -65,6 +68,7 @@ public final class AdminCommand implements TabExecutor, Listener {
             case "changepassword" -> auth.adminPassword(sender, args[1], args[2], false);
             case "register" -> auth.adminPassword(sender, args[1], args[2], true);
             case "unregister" -> unregister(sender, args[1]);
+            case "import" -> importAuthMe(sender, args[1]);
             case "info" -> info(sender, args[1]);
             default -> {
                 Player target = plugin.getServer().getPlayerExact(args[1]);
@@ -73,6 +77,24 @@ public final class AdminCommand implements TabExecutor, Listener {
                 else auth.forceLogout(sender, target);
             }
         }
+    }
+
+    private void importAuthMe(CommandSender sender, String source) {
+        if (!source.equalsIgnoreCase("authme")) return;
+        File database = new File(plugin.getDataFolder().getParentFile(), "AuthMe/authme.db");
+        if (!database.isFile()) {
+            settings.send(sender, "import-missing");
+            return;
+        }
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            try {
+                int[] result = AuthMeImport.run(database, store);
+                plugin.getLogger().info("AuthMe import: " + result[0] + " imported, " + result[1] + " skipped");
+                plugin.getServer().getScheduler().runTask(plugin, () -> settings.send(sender, "admin-done"));
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "AuthMe import failed", e);
+            }
+        });
     }
 
     private void reload(CommandSender sender) {

@@ -1,5 +1,5 @@
 name: SirLogin
-version: '1.0'
+version: '1.1'
 author: SirSnaryo
 main: xyz.sirsnaryo.sirlogin.SirLogin
 api-version: '1.21.11'
@@ -16,6 +16,14 @@ commands:
     permission: sirlogin.changepassword
   logout:
     permission: sirlogin.logout
+  unregister:
+    permission: sirlogin.unregister
+  2fa:
+    permission: sirlogin.2fa
+  recovery:
+    permission: sirlogin.recovery
+  recover:
+    permission: sirlogin.recover
   loginadmin:
     aliases: [sirlogin]
 
@@ -27,6 +35,14 @@ permissions:
   sirlogin.changepassword:
     default: true
   sirlogin.logout:
+    default: true
+  sirlogin.unregister:
+    default: true
+  sirlogin.2fa:
+    default: true
+  sirlogin.recovery:
+    default: true
+  sirlogin.recover:
     default: true
   sirlogin.admin:
     default: op
@@ -40,3 +56,4 @@ permissions:
       sirlogin.admin.info: true
       sirlogin.admin.setspawn: true
       sirlogin.admin.delspawn: true
+      sirlogin.admin.import: true

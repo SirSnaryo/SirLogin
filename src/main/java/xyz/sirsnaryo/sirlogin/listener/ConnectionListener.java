@@ -12,14 +12,14 @@ import xyz.sirsnaryo.sirlogin.storage.Account;
 import xyz.sirsnaryo.sirlogin.storage.AccountStore;
 
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ConnectionListener implements Listener {
     private final Settings settings;
     private final AccountStore store;
     private final AuthService auth;
-    private final Set<String> online = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> addresses = new ConcurrentHashMap<>();
 
     private final boolean paper;
 
@@ -32,14 +32,24 @@ public final class ConnectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
+        String ip = event.getAddress().getHostAddress();
+        int perIp = settings.config().getInt("security.join-limit.max-online-per-ip", 3);
+        String refused = auth.guard().lockedOut(ip) ? "locked-out"
+                : !auth.guard().admit(ip) ? "too-fast"
+                : perIp > 0 && addresses.values().stream().filter(ip::equals).count() >= perIp ? "too-many-online"
+                : null;
+        if (refused != null) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, settings.text(refused));
+            return;
+        }
         if (!store.refresh(event.getName())) {
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, settings.text("database-error"));
             return;
         }
         Account account = store.get(event.getName());
-        if (online.contains(event.getName().toLowerCase(Locale.ROOT))) {
+        if (addresses.containsKey(event.getName().toLowerCase(Locale.ROOT))) {
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, settings.text("already-online"));
-        } else if (account != null && !account.name().equals(event.getName())) {
+        } else if (account != null && account.lastLogin() > 0 && !account.name().equals(event.getName())) {
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                     settings.text("wrong-case").replace("%name%", account.name()));
         }
@@ -55,13 +65,13 @@ public final class ConnectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onJoin(PlayerJoinEvent event) {
-        online.add(event.getPlayer().getName().toLowerCase(Locale.ROOT));
+        addresses.put(event.getPlayer().getName().toLowerCase(Locale.ROOT), AuthService.ip(event.getPlayer()));
         auth.join(event.getPlayer());
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        online.remove(event.getPlayer().getName().toLowerCase(Locale.ROOT));
+        addresses.remove(event.getPlayer().getName().toLowerCase(Locale.ROOT));
         auth.unlock(event.getPlayer());
     }
 }

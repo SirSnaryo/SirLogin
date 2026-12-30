@@ -43,6 +43,7 @@ public final class Commands implements TabExecutor, Listener {
             case "login", "l" -> password(player, "login", args);
             case "register", "reg" -> password(player, "register", args);
             case "changepassword" -> password(player, "changepassword", args);
+            case "unregister", "2fa", "recovery", "recover" -> account(player, label, args);
             case "loginadmin", "sirlogin" -> {
                 if (auth.inSetup(player)) {
                     if (args.length == 3 && args[0].equals("setup")) wizard.choose(player, args[1], args[2]);
@@ -70,7 +71,7 @@ public final class Commands implements TabExecutor, Listener {
             settings.send(player, "no-permission");
             return;
         }
-        if (args.length != (command.equals("login") ? 1 : 2)) return;
+        if (command.equals("login") ? args.length < 1 || args.length > 2 : args.length != 2) return;
         Account account = store.get(player.getName());
         if (command.equals("changepassword")) {
             if (auth.isLocked(player)) settings.send(player, "must-login");
@@ -79,9 +80,27 @@ public final class Commands implements TabExecutor, Listener {
         } else if (!auth.isLocked(player)) {
             settings.send(player, "already-logged-in");
         } else if (command.equals("login")) {
-            auth.login(player, args[0]);
+            auth.login(player, args[0], args.length == 2 ? args[1] : "");
         } else {
             auth.register(player, args[0], args[1]);
+        }
+    }
+
+    private void account(Player player, String command, String[] args) {
+        if (auth.inSetup(player)) return;
+        if (!player.hasPermission("sirlogin." + command)) {
+            settings.send(player, "no-permission");
+            return;
+        }
+        if (command.equals("recover")) {
+            if (auth.isLocked(player) && args.length == 2) auth.recover(player, args[0], args[1]);
+        } else if (auth.isLocked(player)) {
+            settings.send(player, "must-login");
+        } else if (command.equals("2fa")) {
+            auth.twoFactor(player, args);
+        } else if (args.length == 1) {
+            if (command.equals("unregister")) auth.unregister(player, args[0]);
+            else auth.createRecovery(player, args[0]);
         }
     }
 
@@ -89,7 +108,11 @@ public final class Commands implements TabExecutor, Listener {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player player)) return true;
         if (!command.getName().equals("logout")) {
-            password(player, command.getName(), args);
+            if (List.of("login", "register", "changepassword").contains(command.getName())) {
+                password(player, command.getName(), args);
+            } else {
+                account(player, command.getName(), args);
+            }
             return true;
         }
         if (auth.isLocked(player)) return true;

@@ -27,11 +27,15 @@ public final class SetupWizard implements Listener {
     }
 
     private static final List<Step> STEPS = List.of(
+            new Step("network", "proxy.enabled", List.of("false", "true")),
             new Step("mode", "interface.mode", List.of("dialog", "chat")),
             new Step("timing", "interface.dialog-timing", List.of("before-join", "after-join")),
             new Step("premium", "premium.enabled", List.of("true", "false")),
             new Step("location", "join-location.mode", List.of("normal", "always", "return")),
-            new Step("session", "login.session-minutes", List.of("0", "60", "1440")));
+            new Step("session", "login.session-minutes", List.of("0", "60", "1440")),
+            new Step("protection", "", List.of("relaxed", "normal", "strict")),
+            new Step("hide", "", List.of("true", "false")),
+            new Step("confirm", "", List.of("finish", "restart")));
 
     private final JavaPlugin plugin;
     private final Settings settings;
@@ -63,9 +67,14 @@ public final class SetupWizard implements Listener {
             if (chosen.containsKey(step.name())) continue;
             if (step.name().equals("mode") && !paper) continue;
             if (step.name().equals("timing") && !"dialog".equals(chosen.get("mode"))) continue;
+            if (step.name().equals("premium") && "true".equals(chosen.get("network"))) continue;
             return step;
         }
         return null;
+    }
+
+    public void trust(Player player) {
+        answers.put(player.getUniqueId(), new LinkedHashMap<>());
     }
 
     public void show(Player player) {
@@ -77,6 +86,9 @@ public final class SetupWizard implements Listener {
         }
         Step step = next(chosen);
         if (step == null) return;
+        if (step.name().equals("confirm")) {
+            chosen.forEach((name, value) -> settings.send(player, "setup-" + name + "-" + value));
+        }
         settings.send(player, "setup-" + step.name());
         TextComponent row = new TextComponent("");
         for (String value : step.values()) {
@@ -93,10 +105,14 @@ public final class SetupWizard implements Listener {
         if (chosen == null) return;
         Step step = next(chosen);
         if (step == null || !step.name().equals(name) || !step.values().contains(value)) return;
-        chosen.put(name, value);
         settings.sound(player, "prompt");
-        if (next(chosen) != null) show(player);
-        else finish(player, chosen);
+        if (value.equals("finish")) {
+            finish(player, chosen);
+            return;
+        }
+        if (value.equals("restart")) chosen.clear();
+        else chosen.put(name, value);
+        show(player);
     }
 
     private void finish(Player player, Map<String, String> chosen) {
@@ -106,11 +122,25 @@ public final class SetupWizard implements Listener {
             if (!paper) config.set("interface.mode", "chat");
             for (Step step : STEPS) {
                 String value = chosen.get(step.name());
-                if (value == null) continue;
-                Object typed = step.name().equals("premium") ? Boolean.valueOf(value)
+                if (value == null || step.path().isEmpty()) continue;
+                Object typed = step.name().equals("premium") || step.name().equals("network") ? Boolean.valueOf(value)
                         : step.name().equals("session") ? Integer.valueOf(value) : value;
                 config.set(step.path(), typed);
             }
+            boolean hide = Boolean.parseBoolean(chosen.get("hide"));
+            config.set("security.hide-players", hide);
+            config.set("security.hide-inventory", hide);
+            config.set("security.hide-join-messages", hide);
+            int[] limits = switch (chosen.get("protection")) {
+                case "relaxed" -> new int[]{20, 5, 10, 100, 0};
+                case "strict" -> new int[]{5, 30, 3, 20, 2};
+                default -> new int[]{8, 10, 4, 40, 3};
+            };
+            config.set("security.lockout.max-failures", limits[0]);
+            config.set("security.lockout.minutes", limits[1]);
+            config.set("security.join-limit.per-ip", limits[2]);
+            config.set("security.join-limit.global", limits[3]);
+            config.set("security.join-limit.max-online-per-ip", limits[4]);
             config.set("setup.completed", true);
             settings.save();
         } catch (Exception e) {
@@ -122,7 +152,7 @@ public final class SetupWizard implements Listener {
         player.setOp(true);
         applyPremium.run();
         settings.send(player, "setup-done");
-        auth.finishSetup(player, Boolean.parseBoolean(chosen.get("premium")));
+        auth.finishSetup(player, !"false".equals(chosen.get("premium")));
     }
 
     @SuppressWarnings("deprecation")
