@@ -84,5 +84,3 @@ cd ../velocity && mvn clean package
 ```
 
 Outputs: `target/SirLogin-1.1.jar`, `bungee/target/SirLogin-Bungee-1.1.jar`, `velocity/target/SirLogin-Velocity-1.1.jar`.
-
-Platform icons from [selfh.st/icons](https://github.com/selfhst/icons) (CC BY 4.0).
