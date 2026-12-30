@@ -2,9 +2,6 @@
 
 Login plugin for offline-mode Minecraft servers. Password accounts, premium autologin, and chat or dialog login screens.
 
-![Supported platforms: Purpur, Paper, Spigot, Bukkit](assets/supported.svg)
-
-![Features](assets/features.svg)
 
 ## Supported
 
@@ -12,7 +9,7 @@ Login plugin for offline-mode Minecraft servers. Password accounts, premium auto
 - Minecraft 1.21.11 and later
 - Java 21+
 
-Dialog login screens and premium UUIDs need Paper or Purpur. Premium autologin needs [PacketEvents](https://modrinth.com/plugin/packetevents) and works on Minecraft 26.3 and older. On an offline server, install [SkinsRestorer](https://modrinth.com/plugin/skinsrestorer) for skins.
+Dialog login screens and premium UUIDs need Paper or Purpur. Premium autologin needs [PacketEvents](https://modrinth.com/plugin/packetevents) and works on Minecraft 1.21.11 and older. On an offline server.
 
 ## Setup
 
