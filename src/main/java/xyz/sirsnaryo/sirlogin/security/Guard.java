@@ -43,9 +43,8 @@ public final class Guard {
         record.lastFailure = System.currentTimeMillis();
     }
 
-    public synchronized void succeed(String ip) {
-        Record record = records.get(ip);
-        if (record != null) record.failures = 0;
+    public synchronized boolean clear(String ip) {
+        return records.remove(ip) != null;
     }
 
     public synchronized boolean admit(String ip) {

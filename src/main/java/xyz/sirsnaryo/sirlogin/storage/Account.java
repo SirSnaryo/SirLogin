@@ -11,6 +11,10 @@ public record Account(String name, String hash, boolean premium, String register
         return new Account(name, newHash, premium, registerIp, lastIp, lastLogin, totp, recovery);
     }
 
+    public Account withPremium(boolean value) {
+        return new Account(name, hash, value, registerIp, lastIp, lastLogin, totp, recovery);
+    }
+
     public Account withSecurity(String newTotp, String newRecovery) {
         return new Account(name, hash, premium, registerIp, lastIp, lastLogin, newTotp, newRecovery);
     }

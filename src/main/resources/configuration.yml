@@ -4,8 +4,14 @@ setup:
 
 proxy:
   enabled: false
+  allowed-addresses: []
+  trust-forwarding: false
+
+captcha:
+  enabled: false
 
 security:
+  name-pattern: ''
   lockout:
     max-failures: 8
     minutes: 10
@@ -63,6 +69,7 @@ join:
   freeze: true
   blindness: true
   title: true
+  bossbar: true
 
 sounds:
   prompt: 'minecraft:block.note_block.pling'
@@ -71,6 +78,7 @@ sounds:
 
 premium:
   enabled: true
+  mode: auto
   use-premium-uuid: true
   kick-if-mojang-unreachable: true
 

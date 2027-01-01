@@ -8,13 +8,16 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import xyz.sirsnaryo.sirlogin.platform.Tasks;
 import xyz.sirsnaryo.sirlogin.config.Settings;
 
 public final class LoginLocation {
     private final Settings settings;
     private final NamespacedKey back;
+    private final Tasks tasks;
 
-    public LoginLocation(JavaPlugin plugin, Settings settings) {
+    public LoginLocation(JavaPlugin plugin, Settings settings, Tasks tasks) {
+        this.tasks = tasks;
         this.settings = settings;
         this.back = new NamespacedKey(plugin, "return-location");
     }
@@ -32,7 +35,7 @@ public final class LoginLocation {
     }
 
     public void onJoin(Player player) {
-        if (mode().equalsIgnoreCase("always")) player.teleport(spawn());
+        if (mode().equalsIgnoreCase("always")) tasks.teleport(player, spawn(), done -> { });
     }
 
     public void hold(Player player) {
@@ -43,7 +46,7 @@ public final class LoginLocation {
             data.set(back, PersistentDataType.STRING, l.getWorld().getName() + ";" + l.getX() + ";" + l.getY()
                     + ";" + l.getZ() + ";" + l.getYaw() + ";" + l.getPitch());
         }
-        player.teleport(spawn());
+        tasks.teleport(player, spawn(), done -> { });
     }
 
     public void restore(Player player) {
@@ -52,9 +55,14 @@ public final class LoginLocation {
         if (saved == null) return;
         String[] p = saved.split(";");
         World world = Bukkit.getWorld(p[0]);
-        if (world == null || player.teleport(new Location(world, Double.parseDouble(p[1]), Double.parseDouble(p[2]),
-                Double.parseDouble(p[3]), Float.parseFloat(p[4]), Float.parseFloat(p[5])))) {
+        if (world == null) {
             data.remove(back);
+            return;
         }
+        Location target = new Location(world, Double.parseDouble(p[1]), Double.parseDouble(p[2]),
+                Double.parseDouble(p[3]), Float.parseFloat(p[4]), Float.parseFloat(p[5]));
+        tasks.teleport(player, target, done -> {
+            if (done) tasks.run(player, () -> data.remove(back));
+        });
     }
 }

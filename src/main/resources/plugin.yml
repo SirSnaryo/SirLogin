@@ -1,9 +1,12 @@
 name: SirLogin
-version: '1.1'
+version: '1.2'
 author: SirSnaryo
 main: xyz.sirsnaryo.sirlogin.SirLogin
 api-version: '1.21.11'
+folia-supported: true
 softdepend: [packetevents, ViaVersion]
+libraries:
+  - 'org.mindrot:jbcrypt:0.4'
 
 commands:
   login:
@@ -24,6 +27,10 @@ commands:
     permission: sirlogin.recovery
   recover:
     permission: sirlogin.recover
+  premium:
+    permission: sirlogin.premium
+  cracked:
+    permission: sirlogin.cracked
   loginadmin:
     aliases: [sirlogin]
 
@@ -44,6 +51,10 @@ permissions:
     default: true
   sirlogin.recover:
     default: true
+  sirlogin.premium:
+    default: true
+  sirlogin.cracked:
+    default: true
   sirlogin.admin:
     default: op
     children:
@@ -57,3 +68,6 @@ permissions:
       sirlogin.admin.setspawn: true
       sirlogin.admin.delspawn: true
       sirlogin.admin.import: true
+      sirlogin.admin.alts: true
+      sirlogin.admin.unlock: true
+      sirlogin.admin.cracked: true

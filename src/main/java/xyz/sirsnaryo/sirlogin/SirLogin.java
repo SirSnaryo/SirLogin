@@ -10,6 +10,7 @@ import xyz.sirsnaryo.sirlogin.config.Settings;
 import xyz.sirsnaryo.sirlogin.dialog.DialogScreens;
 import xyz.sirsnaryo.sirlogin.listener.ConnectionListener;
 import xyz.sirsnaryo.sirlogin.listener.ProtectionListener;
+import xyz.sirsnaryo.sirlogin.platform.Tasks;
 import xyz.sirsnaryo.sirlogin.premium.PremiumListener;
 import xyz.sirsnaryo.sirlogin.security.InventoryHider;
 import xyz.sirsnaryo.sirlogin.storage.AccountStore;
@@ -21,9 +22,11 @@ public final class SirLogin extends JavaPlugin {
     private AuthService auth;
     private PremiumListener premium;
     private InventoryHider inventory;
+    private Tasks tasks;
 
     @Override
     public void onEnable() {
+        tasks = new Tasks(this);
         Settings settings = new Settings(this);
         try {
             settings.load();
@@ -34,17 +37,17 @@ public final class SirLogin extends JavaPlugin {
             Bukkit.shutdown();
             return;
         }
-        auth = new AuthService(this, settings, store);
+        auth = new AuthService(this, settings, store, tasks);
         Runnable applyPremium = () -> startPremium(settings);
         boolean paper = present("io.papermc.paper.dialog.Dialog");
         if (paper) startDialogs(settings);
         else getLogger().warning("Dialogs and premium UUIDs need Paper or Purpur. Using chat commands.");
-        SetupWizard wizard = new SetupWizard(this, settings, auth, paper, applyPremium);
+        SetupWizard wizard = new SetupWizard(this, settings, auth, paper, applyPremium, tasks);
         auth.useSetup(wizard);
-        AdminCommand admin = new AdminCommand(this, settings, store, auth, applyPremium);
+        AdminCommand admin = new AdminCommand(this, settings, store, auth, applyPremium, tasks);
         Commands commands = new Commands(settings, store, auth, wizard, admin);
         for (String name : new String[]{"login", "register", "changepassword", "logout",
-                "unregister", "2fa", "recovery", "recover"}) {
+                "unregister", "2fa", "recovery", "recover", "premium", "cracked"}) {
             getCommand(name).setExecutor(commands);
             getCommand(name).setTabCompleter(commands);
         }
@@ -58,7 +61,8 @@ public final class SirLogin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(auth.hider(), this);
         if (getServer().getPluginManager().isPluginEnabled("packetevents")) startInventoryHider();
         startPremium(settings);
-        Bukkit.getOnlinePlayers().forEach(auth::join);
+        auth.trust().warn(getLogger());
+        Bukkit.getOnlinePlayers().forEach(player -> tasks.run(player, () -> auth.join(player)));
     }
 
     private static boolean present(String type) {
@@ -71,7 +75,7 @@ public final class SirLogin extends JavaPlugin {
     }
 
     private void startDialogs(Settings settings) {
-        DialogScreens dialogs = new DialogScreens(this, settings, store, auth);
+        DialogScreens dialogs = new DialogScreens(settings, store, auth, tasks);
         auth.useDialogs(dialogs);
         getServer().getPluginManager().registerEvents(dialogs, this);
     }
@@ -84,6 +88,7 @@ public final class SirLogin extends JavaPlugin {
     private void startPremium(Settings settings) {
         if (premium != null) premium.stop();
         premium = null;
+        auth.premiumActive(false);
         if (!settings.config().getBoolean("premium.enabled", true)
                 || settings.config().getBoolean("proxy.enabled")) return;
         if (Bukkit.getOnlineMode()) {
@@ -91,7 +96,8 @@ public final class SirLogin extends JavaPlugin {
         } else if (!getServer().getPluginManager().isPluginEnabled("packetevents")) {
             getLogger().warning("PacketEvents not installed, premium autologin is off.");
         } else {
-            premium = PremiumListener.start(this, settings, auth);
+            premium = PremiumListener.start(this, settings, auth, store);
+            auth.premiumActive(premium != null);
         }
     }
 
@@ -102,7 +108,7 @@ public final class SirLogin extends JavaPlugin {
         if (inventory != null) inventory.stop();
         inventory = null;
         if (store != null) store.shutdown();
-        getServer().getScheduler().cancelTasks(this);
+        if (tasks != null) tasks.cancelAll();
         premium = null;
         auth = null;
         store = null;

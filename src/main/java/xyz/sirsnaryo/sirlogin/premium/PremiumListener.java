@@ -1,5 +1,8 @@
 package xyz.sirsnaryo.sirlogin.premium;
 
+import xyz.sirsnaryo.sirlogin.storage.AccountStore;
+import xyz.sirsnaryo.sirlogin.storage.Account;
+import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerApplyOptions;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -7,7 +10,6 @@ import com.github.retrooper.packetevents.event.PacketListener;
 import com.github.retrooper.packetevents.event.PacketListenerCommon;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
-import com.github.retrooper.packetevents.manager.server.ServerVersion;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.User;
@@ -61,9 +63,17 @@ public final class PremiumListener implements PacketListener {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final ThreadPoolExecutor lookups = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(100));
+    private record Exchange(Login login, KeyPair keys, long salt) {
+    }
+
+    private final AccountStore store;
+    private final Map<Channel, Exchange> exchanges = new ConcurrentHashMap<>();
+    private final Map<Channel, Runnable> switching = new ConcurrentHashMap<>();
     private PacketListenerCommon registration;
 
-    private PremiumListener(JavaPlugin plugin, Settings settings, AuthService auth) throws GeneralSecurityException {
+    private PremiumListener(JavaPlugin plugin, Settings settings, AuthService auth,
+                            AccountStore store) throws GeneralSecurityException {
+        this.store = store;
         this.plugin = plugin;
         this.settings = settings;
         this.auth = auth;
@@ -72,14 +82,10 @@ public final class PremiumListener implements PacketListener {
         keys = generator.generateKeyPair();
     }
 
-    public static PremiumListener start(JavaPlugin plugin, Settings settings, AuthService auth) {
-        ServerVersion version = PacketEvents.getAPI().getServerManager().getVersion();
-        if (version.isNewerThanOrEquals(ServerVersion.V_26_4)) {
-            plugin.getLogger().warning("Premium autologin does not support 26.4 or newer yet and is off.");
-            return null;
-        }
+    public static PremiumListener start(JavaPlugin plugin, Settings settings, AuthService auth,
+                                        AccountStore store) {
         try {
-            PremiumListener listener = new PremiumListener(plugin, settings, auth);
+            PremiumListener listener = new PremiumListener(plugin, settings, auth, store);
             listener.registration = PacketEvents.getAPI().getEventManager()
                     .registerListener(listener, PacketListenerPriority.LOWEST);
             return listener;
@@ -94,6 +100,10 @@ public final class PremiumListener implements PacketListener {
         lookups.shutdownNow();
         challenges.keySet().forEach(Channel::close);
         challenges.clear();
+        exchanges.keySet().forEach(Channel::close);
+        exchanges.clear();
+        switching.keySet().forEach(Channel::close);
+        switching.clear();
     }
 
     @Override
@@ -102,6 +112,12 @@ public final class PremiumListener implements PacketListener {
             loginStart(event);
         } else if (event.getPacketType() == PacketType.Login.Client.ENCRYPTION_RESPONSE) {
             response(event);
+        } else if (event.getPacketType() == PacketType.Login.Client.OPTIONS_APPLIED) {
+            Runnable next = switching.remove((Channel) event.getUser().getChannel());
+            if (next != null) {
+                event.setCancelled(true);
+                next.run();
+            }
         }
     }
 
@@ -114,8 +130,18 @@ public final class PremiumListener implements PacketListener {
                 packet.getSignatureData().orElse(null), packet.getPlayerUUID().orElse(null));
         event.setCancelled(true);
         submit(login.channel(), () -> {
-            HttpResponse<String> answer = ask("https://api.mojang.com/users/profiles/minecraft/" + name, 404, 204);
-            Boolean premium = answer == null ? null : answer.statusCode() == 200;
+            if (auth.optIn()) {
+                if (!store.refresh(name)) {
+                    login.channel().close();
+                    return;
+                }
+                Account account = store.get(name);
+                if (account == null || !account.premium()) {
+                    login.channel().eventLoop().execute(() -> resume(login));
+                    return;
+                }
+            }
+            Boolean premium = Mojang.exists(name);
             login.channel().eventLoop().execute(() -> {
                 if (!login.channel().isActive()) return;
                 if (premium == null && settings.config().getBoolean("premium.kick-if-mojang-unreachable", true)) {
@@ -129,7 +155,28 @@ public final class PremiumListener implements PacketListener {
         });
     }
 
+    /** 26.4 and later: protocol 778 */
+    private static boolean keyExchange(Login login) {
+        return login.version().getProtocolVersion() >= 778;
+    }
+
     private void challenge(Login login) {
+        if (keyExchange(login)) {
+            try {
+                Exchange exchange = new Exchange(login, KeyExchange.generate(), random.nextLong());
+                exchanges.put(login.channel(), exchange);
+                login.channel().closeFuture().addListener(future -> {
+                    exchanges.remove(login.channel());
+                    switching.remove(login.channel());
+                });
+                login.user().sendPacket(new WrapperLoginServerEncryptionRequest(exchange.salt(),
+                        KeyExchange.SERVER_ID, exchange.keys().getPublic().getEncoded(), true));
+            } catch (GeneralSecurityException e) {
+                plugin.getLogger().log(Level.SEVERE, "Could not start the key exchange", e);
+                login.channel().close();
+            }
+            return;
+        }
         byte[] token = new byte[4];
         random.nextBytes(token);
         challenges.put(login.channel(), new Challenge(login, token));
@@ -139,6 +186,11 @@ public final class PremiumListener implements PacketListener {
 
     private void response(PacketReceiveEvent event) {
         Channel channel = (Channel) event.getUser().getChannel();
+        Exchange exchange = exchanges.remove(channel);
+        if (exchange != null) {
+            keyResponse(event, channel, exchange);
+            return;
+        }
         Challenge challenge = challenges.remove(channel);
         if (challenge == null) return;
         event.setCancelled(true);
@@ -156,14 +208,46 @@ public final class PremiumListener implements PacketListener {
             sha1.update(keys.getPublic().getEncoded());
             String serverHash = new BigInteger(sha1.digest()).toString(16);
             Encryption.install(channel, secret);
-            join(challenge.login(), serverHash);
+            join(challenge.login(), serverHash, () -> resume(challenge.login()));
         } catch (GeneralSecurityException e) {
             plugin.getLogger().log(Level.WARNING, "Bad encryption response from " + challenge.login().name(), e);
             channel.close();
         }
     }
 
-    private void join(Login login, String serverHash) {
+    private void keyResponse(PacketReceiveEvent event, Channel channel, Exchange exchange) {
+        event.setCancelled(true);
+        Login login = exchange.login();
+        try {
+            WrapperLoginClientEncryptionResponse packet = new WrapperLoginClientEncryptionResponse(event);
+            KeyExchange.Keys keys = KeyExchange.derive(exchange.keys(), exchange.salt(), packet.getClientKeyBytes(),
+                    login.name(), login.version().getProtocolVersion());
+            if (!keys.verify(packet.getSignature())) {
+                channel.close();
+                return;
+            }
+            // Ask Mojang first, then switch encryption on once the client says it did the same.
+            join(login, keys.serverHash(), () -> {
+                switching.put(channel, () -> {
+                    try {
+                        Encryption.install(channel, keys.toServer(), keys.toServerIv(), keys.toClient(),
+                                keys.toClientIv());
+                        resume(login);
+                    } catch (GeneralSecurityException e) {
+                        plugin.getLogger().log(Level.WARNING, "Could not encrypt " + login.name(), e);
+                        channel.close();
+                    }
+                });
+                login.user().sendPacket(new WrapperLoginServerApplyOptions(
+                        WrapperLoginServerApplyOptions.FLAG_ENCRYPTION));
+            });
+        } catch (GeneralSecurityException | RuntimeException e) {
+            plugin.getLogger().log(Level.WARNING, "Bad key exchange from " + login.name(), e);
+            channel.close();
+        }
+    }
+
+    private void join(Login login, String serverHash, Runnable verified) {
         Channel channel = login.channel();
         submit(channel, () -> {
             HttpResponse<String> answer = ask("https://sessionserver.mojang.com/session/minecraft/hasJoined?username="
@@ -173,7 +257,7 @@ public final class PremiumListener implements PacketListener {
                         && channel.remoteAddress() instanceof InetSocketAddress address) {
                     try {
                         auth.markPremium(login.name(), proof(address, answer.body()));
-                        resume(login);
+                        verified.run();
                         return;
                     } catch (RuntimeException e) {
                         plugin.getLogger().log(Level.WARNING, "Unreadable Mojang profile for " + login.name(), e);

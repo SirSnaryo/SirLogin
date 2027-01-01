@@ -21,11 +21,12 @@ final class Totp {
         return secret.toString();
     }
 
-    static boolean matches(String secret, String code, long epochSeconds) {
+    /** The 30 second step the code belongs to, or -1. */
+    static long step(String secret, String code, long epochSeconds) {
         for (long step = epochSeconds / 30 - 1; step <= epochSeconds / 30 + 1; step++) {
-            if (MessageDigest.isEqual(code(secret, step).getBytes(), code.getBytes())) return true;
+            if (MessageDigest.isEqual(code(secret, step).getBytes(), code.getBytes())) return step;
         }
-        return false;
+        return -1;
     }
 
     static String code(String secret, long step) {

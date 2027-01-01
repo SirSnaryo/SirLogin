@@ -9,14 +9,14 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerCommandSendEvent;
 import org.bukkit.plugin.java.JavaPlugin;
-import xyz.sirsnaryo.sirlogin.auth.AuthMeImport;
+import xyz.sirsnaryo.sirlogin.platform.Tasks;
+import xyz.sirsnaryo.sirlogin.auth.AccountImport;
 import xyz.sirsnaryo.sirlogin.auth.AuthService;
 import xyz.sirsnaryo.sirlogin.config.Settings;
 import xyz.sirsnaryo.sirlogin.storage.Account;
 import xyz.sirsnaryo.sirlogin.storage.AccountStore;
 
 import java.io.File;
-import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -24,16 +24,19 @@ import java.util.logging.Level;
 
 public final class AdminCommand implements TabExecutor, Listener {
     private static final List<String> ACTIONS = List.of("reload", "forcelogin", "forcelogout", "changepassword",
-            "register", "unregister", "info", "setspawn", "delspawn", "import");
+            "register", "unregister", "info", "setspawn", "delspawn", "import",
+            "alts", "unlock", "cracked");
 
     private final JavaPlugin plugin;
     private final Settings settings;
     private final AccountStore store;
     private final AuthService auth;
     private final Runnable afterReload;
+    private final Tasks tasks;
 
     public AdminCommand(JavaPlugin plugin, Settings settings, AccountStore store, AuthService auth,
-                        Runnable afterReload) {
+                        Runnable afterReload, Tasks tasks) {
+        this.tasks = tasks;
         this.plugin = plugin;
         this.settings = settings;
         this.store = store;
@@ -60,7 +63,8 @@ public final class AdminCommand implements TabExecutor, Listener {
             case "changepassword", "register" -> 3;
             default -> 2;
         };
-        if (args.length != expected) return;
+        boolean mysqlImport = action.equals("import") && args.length == 3 && args[2].equalsIgnoreCase("mysql");
+        if (args.length != expected && !mysqlImport) return;
         switch (action) {
             case "reload" -> reload(sender);
             case "setspawn" -> setSpawn(sender);
@@ -68,8 +72,11 @@ public final class AdminCommand implements TabExecutor, Listener {
             case "changepassword" -> auth.adminPassword(sender, args[1], args[2], false);
             case "register" -> auth.adminPassword(sender, args[1], args[2], true);
             case "unregister" -> unregister(sender, args[1]);
-            case "import" -> importAuthMe(sender, args[1]);
+            case "import" -> importAccounts(sender, args[1], mysqlImport);
+            case "cracked" -> auth.adminCracked(sender, args[1]);
             case "info" -> info(sender, args[1]);
+            case "alts" -> alts(sender, args[1]);
+            case "unlock" -> settings.send(sender, auth.guard().clear(args[1]) ? "admin-done" : "not-locked");
             default -> {
                 Player target = plugin.getServer().getPlayerExact(args[1]);
                 if (target == null) settings.send(sender, "unknown-account");
@@ -79,20 +86,26 @@ public final class AdminCommand implements TabExecutor, Listener {
         }
     }
 
-    private void importAuthMe(CommandSender sender, String source) {
-        if (!source.equalsIgnoreCase("authme")) return;
-        File database = new File(plugin.getDataFolder().getParentFile(), "AuthMe/authme.db");
-        if (!database.isFile()) {
+    private void importAccounts(CommandSender sender, String source, boolean mysql) {
+        boolean nlogin = source.equalsIgnoreCase("nlogin");
+        if (!nlogin && (!source.equalsIgnoreCase("authme") || mysql)) return;
+        File database = new File(plugin.getDataFolder().getParentFile(),
+                nlogin ? "nLogin/nlogin.db" : "AuthMe/authme.db");
+        if (!mysql && !database.isFile()) {
             settings.send(sender, "import-missing");
             return;
         }
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        tasks.async(() -> {
             try {
-                int[] result = AuthMeImport.run(database, store);
-                plugin.getLogger().info("AuthMe import: " + result[0] + " imported, " + result[1] + " skipped");
-                plugin.getServer().getScheduler().runTask(plugin, () -> settings.send(sender, "admin-done"));
-            } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "AuthMe import failed", e);
+                int[] result = mysql ? store.importNLoginTable()
+                        : nlogin ? AccountImport.nLogin(database, store) : AccountImport.authMe(database, store);
+                plugin.getLogger().info("Import: " + result[0] + " imported, " + result[1] + " skipped");
+                tasks.global(() -> sender.sendMessage(settings.text("import-done")
+                        .replace("%imported%", String.valueOf(result[0]))
+                        .replace("%skipped%", String.valueOf(result[1]))));
+            } catch (Exception e) {
+                plugin.getLogger().log(Level.SEVERE, "Import failed", e);
+                tasks.global(() -> settings.send(sender, "import-failed"));
             }
         });
     }
@@ -139,7 +152,7 @@ public final class AdminCommand implements TabExecutor, Listener {
         }
         settings.send(sender, "unregistered");
         Player target = plugin.getServer().getPlayerExact(name);
-        if (target != null) target.kickPlayer(settings.text("unregistered"));
+        if (target != null) tasks.run(target, () -> target.kickPlayer(settings.text("unregistered")));
     }
 
     private void info(CommandSender sender, String name) {
@@ -154,6 +167,17 @@ public final class AdminCommand implements TabExecutor, Listener {
                 .replace("%online%", plugin.getServer().getPlayerExact(account.name()) != null ? "yes" : "no")
                 .replace("%ip%", account.lastIp().isEmpty() ? "-" : account.lastIp())
                 .replace("%date%", account.lastLogin() == 0 ? "-" : Instant.ofEpochMilli(account.lastLogin()).toString()));
+    }
+
+    private void alts(CommandSender sender, String name) {
+        Account account = store.get(name);
+        if (account == null) {
+            settings.send(sender, "unknown-account");
+            return;
+        }
+        sender.sendMessage(settings.text("admin-alts")
+                .replace("%name%", account.name())
+                .replace("%accounts%", String.join(", ", store.sharingIp(account))));
     }
 
     @EventHandler

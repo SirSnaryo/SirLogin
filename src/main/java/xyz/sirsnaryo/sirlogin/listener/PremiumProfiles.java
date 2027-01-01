@@ -10,8 +10,8 @@ final class PremiumProfiles {
     private PremiumProfiles() {
     }
 
-    static void apply(AsyncPlayerPreLoginEvent event, AuthService.Premium proof) {
-        PlayerProfile profile = Bukkit.createProfile(proof.id(), event.getName());
+    static void apply(AsyncPlayerPreLoginEvent event, AuthService.Premium proof, java.util.UUID id) {
+        PlayerProfile profile = Bukkit.createProfile(id, event.getName());
         if (proof.textures() != null) {
             profile.setProperty(new ProfileProperty("textures", proof.textures(), proof.signature()));
         }

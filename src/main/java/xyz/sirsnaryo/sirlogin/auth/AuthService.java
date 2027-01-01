@@ -1,16 +1,21 @@
 package xyz.sirsnaryo.sirlogin.auth;
 
 import org.bukkit.Bukkit;
+import org.bukkit.boss.BarColor;
+import org.bukkit.boss.BarStyle;
+import org.bukkit.boss.BossBar;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitTask;
 import xyz.sirsnaryo.sirlogin.config.Settings;
 import xyz.sirsnaryo.sirlogin.dialog.DialogScreens;
 import xyz.sirsnaryo.sirlogin.location.LoginLocation;
+import xyz.sirsnaryo.sirlogin.platform.Tasks;
+import xyz.sirsnaryo.sirlogin.premium.Mojang;
+import xyz.sirsnaryo.sirlogin.security.ProxyTrust;
 import xyz.sirsnaryo.sirlogin.security.Guard;
 import xyz.sirsnaryo.sirlogin.security.Hider;
 import xyz.sirsnaryo.sirlogin.setup.SetupWizard;
@@ -21,6 +26,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,8 +40,9 @@ public final class AuthService {
     private static final long PROOF_LIFETIME = TimeUnit.MINUTES.toMillis(2);
 
     private static final class Pending {
-        BukkitTask task;
-        int attempts;
+        Runnable cancel;
+        BossBar bar;
+        volatile int attempts;
         int seconds;
         boolean setup;
         PermissionAttachment access;
@@ -50,6 +57,8 @@ public final class AuthService {
     private final JavaPlugin plugin;
     private final Settings settings;
     private final AccountStore store;
+    private final Tasks tasks;
+    private final Map<String, Long> usedSteps = new ConcurrentHashMap<>();
     private final Map<UUID, Pending> pending = new ConcurrentHashMap<>();
     private final Map<String, Premium> premium = new ConcurrentHashMap<>();
     private final Map<String, Passed> passed = new ConcurrentHashMap<>();
@@ -60,16 +69,21 @@ public final class AuthService {
     private final Guard guard;
     private final Hider hider;
     private final Map<UUID, String> newSecrets = new ConcurrentHashMap<>();
+    private final ProxyTrust trust;
+    private final Captcha captcha = new Captcha();
+    private volatile boolean premiumActive;
     private SetupWizard wizard;
     private DialogScreens dialogs;
 
-    public AuthService(JavaPlugin plugin, Settings settings, AccountStore store) {
+    public AuthService(JavaPlugin plugin, Settings settings, AccountStore store, Tasks tasks) {
+        this.tasks = tasks;
         this.plugin = plugin;
         this.settings = settings;
         this.store = store;
-        this.location = new LoginLocation(plugin, settings);
+        this.location = new LoginLocation(plugin, settings, tasks);
         this.guard = new Guard(settings);
-        this.hider = new Hider(plugin, settings, this::isLocked);
+        this.trust = new ProxyTrust(settings);
+        this.hider = new Hider(plugin, settings, this::isLocked, tasks);
     }
 
     public void useSetup(SetupWizard setup) {
@@ -111,7 +125,31 @@ public final class AuthService {
     }
 
     private boolean proxyPremium(UUID id) {
-        return settings.config().getBoolean("proxy.enabled") && id.version() == 4;
+        return settings.config().getBoolean("proxy.enabled") && id.version() == 4 && trust.secure();
+    }
+
+    public ProxyTrust trust() {
+        return trust;
+    }
+
+    public void premiumActive(boolean active) {
+        premiumActive = active;
+    }
+
+    public boolean optIn() {
+        return settings.config().getString("premium.mode", "auto").equalsIgnoreCase("opt-in");
+    }
+
+    public boolean captchaOn() {
+        return settings.config().getBoolean("captcha.enabled");
+    }
+
+    public String captchaCode(String name) {
+        return captcha.code(name);
+    }
+
+    public boolean solveCaptcha(String name, String typed) {
+        return captcha.solve(name, typed);
     }
 
     public Guard guard() {
@@ -140,8 +178,11 @@ public final class AuthService {
         Passed before = passed.remove(key);
         boolean verified = proof != null && proof.address().equals(address) || proxyPremium(player.getUniqueId());
         if (verified) {
-            store.put(new Account(player.getName(), "", true, ip(player), ip(player), System.currentTimeMillis(),
-                    "", ""));
+            Account old = store.get(player.getName());
+            String first = old != null && !old.registerIp().isEmpty() ? old.registerIp() : ip(player);
+            // Keep the password and 2FA, so /cracked can go back to them.
+            store.put(new Account(player.getName(), old == null ? "" : old.hash(), true, first, ip(player),
+                    System.currentTimeMillis(), old == null ? "" : old.totp(), old == null ? "" : old.recovery()));
         }
         if (!settings.setupDone()) {
             UUID offline = UUID.nameUUIDFromBytes(("OfflinePlayer:" + player.getName())
@@ -184,7 +225,8 @@ public final class AuthService {
         hider.announce(player);
         String commands = message.equals("registered") ? "commands.after-register" : "commands.after-login";
         for (String command : settings.config().getStringList(commands)) {
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("%player%", player.getName()));
+            String line = command.replace("%player%", player.getName());
+            tasks.global(() -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), line));
         }
     }
 
@@ -195,12 +237,17 @@ public final class AuthService {
         }
         String key = store.get(player.getName()) != null ? "login" : "register";
         settings.suggest(player, key, "/" + key + " ");
+        if (key.equals("register") && captchaOn()) {
+            player.sendMessage(settings.text("captcha").replace("%code%", captcha.code(player.getName())));
+        }
     }
 
     public void lock(Player player, boolean setup) {
         Pending state = new Pending();
         state.setup = setup;
-        pending.put(player.getUniqueId(), state);
+        Pending old = pending.put(player.getUniqueId(), state);
+        if (old != null) discard(player, old);
+        if (player.isInsideVehicle()) player.leaveVehicle();
         int timeout = Math.max(10, settings.config().getInt("login.timeout-seconds", 60));
         int reminder = Math.max(1, settings.config().getInt("login.reminder-seconds", 5));
         if (settings.config().getBoolean("join.blindness", true)) {
@@ -221,33 +268,77 @@ public final class AuthService {
         prompt(player, state);
         settings.sound(player, "prompt");
         openDialog(player, state, null);
-        state.task = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+        if (!setup && settings.config().getBoolean("join.bossbar", true)) {
+            state.bar = Bukkit.createBossBar(bar(timeout), BarColor.YELLOW, BarStyle.SOLID);
+            state.bar.addPlayer(player);
+        }
+        state.cancel = tasks.everySecond(player, () -> {
             state.seconds++;
+            if (state.bar != null) {
+                int left = Math.max(0, timeout - state.seconds);
+                state.bar.setTitle(bar(left));
+                state.bar.setProgress((double) left / timeout);
+            }
             if (!state.setup && state.seconds >= timeout) {
                 player.kickPlayer(settings.text("timeout"));
             } else if (state.seconds % (state.setup ? 30 : reminder) == 0) {
                 prompt(player, state);
             }
-        }, 20, 20);
+        });
+    }
+
+    private String bar(int seconds) {
+        return settings.text("bossbar").replace("%seconds%", String.valueOf(seconds));
+    }
+
+    private void discard(Player player, Pending state) {
+        if (state.cancel != null) state.cancel.run();
+        if (state.bar != null) state.bar.removeAll();
+        if (state.access != null) player.removeAttachment(state.access);
+    }
+
+    /** Reopens the login or register screen. Returns false if this client cannot show one. */
+    public boolean reopen(Player player) {
+        Pending state = pending.get(player.getUniqueId());
+        if (state == null || state.setup || dialogs == null || !settings.dialogs()) return false;
+        return dialogs.open(player, store.get(player.getName()) != null ? "login" : "register", null, attemptsLeft(state));
+    }
+
+    public boolean changeScreen(Player player, String error) {
+        return dialogs != null && settings.dialogs() && dialogs.open(player, "change", error, 0);
+    }
+
+    private int attemptsLeft(Pending state) {
+        return state.attempts == 0 ? 0
+                : Math.max(1, settings.config().getInt("login.max-attempts", 3) - state.attempts);
     }
 
     private void openDialog(Player player, Pending state, String error) {
         if (dialogs != null && !state.setup && settings.dialogs()) {
-            dialogs.open(player, store.get(player.getName()) != null ? "login" : "register", error);
+            dialogs.open(player, store.get(player.getName()) != null ? "login" : "register", error,
+                    attemptsLeft(state));
         }
     }
 
     public void unlock(Player player) {
+        release(player, true);
+    }
+
+    /** Quit and shutdown path: no teleport, the saved location is restored on the next join. */
+    public void leave(Player player) {
+        newSecrets.remove(player.getUniqueId());
+        release(player, false);
+    }
+
+    private void release(Player player, boolean stays) {
         Pending state = pending.remove(player.getUniqueId());
         if (state == null) return;
-        state.task.cancel();
-        if (state.access != null) {
-            player.removeAttachment(state.access);
-            player.updateCommands();
-        }
-        location.restore(player);
+        discard(player, state);
         player.removePotionEffect(PotionEffectType.BLINDNESS);
         player.resetTitle();
+        if (!stays) return;
+        if (state.access != null) player.updateCommands();
+        location.restore(player);
         hider.reveal(player);
         if (dialogs != null) dialogs.close(player);
     }
@@ -272,24 +363,28 @@ public final class AuthService {
     }
 
     public void forceLogin(CommandSender sender, Player player) {
-        Account account = store.get(player.getName());
-        if (inSetup(player) || !isLocked(player)) return;
-        if (account == null) {
-            settings.send(sender, "unknown-account");
-            return;
-        }
-        store.put(account.loggedIn(player.getName(), ip(player), account.hash()));
-        unlock(player);
-        welcome(player, "logged-in");
-        settings.send(sender, "admin-done");
+        tasks.run(player, () -> {
+            Account account = store.get(player.getName());
+            if (inSetup(player) || !isLocked(player)) return;
+            if (account == null) {
+                settings.send(sender, "unknown-account");
+                return;
+            }
+            store.put(account.loggedIn(player.getName(), ip(player), account.hash()));
+            unlock(player);
+            welcome(player, "logged-in");
+            settings.send(sender, "admin-done");
+        });
     }
 
     public void forceLogout(CommandSender sender, Player player) {
-        Account account = store.get(player.getName());
-        if (account == null || account.premium() || isLocked(player)) return;
-        store.put(account.withoutSession());
-        lock(player, false);
-        settings.send(sender, "admin-done");
+        tasks.run(player, () -> {
+            Account account = store.get(player.getName());
+            if (account == null || account.premium() || isLocked(player)) return;
+            store.put(account.withoutSession());
+            lock(player, false);
+            settings.send(sender, "admin-done");
+        });
     }
 
     public void adminPassword(CommandSender sender, String name, String password, boolean create) {
@@ -312,8 +407,8 @@ public final class AuthService {
             hashing.execute(() -> {
                 String hash = PasswordHasher.hash(password);
                 if (!plugin.isEnabled()) return;
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    if (store.get(name) != account) {
+                tasks.global(() -> {
+                    if (!Objects.equals(store.get(name), account)) {
                         settings.send(sender, "busy");
                         return;
                     }
@@ -337,14 +432,13 @@ public final class AuthService {
         }
         if (!account.totp().isEmpty()) {
             if (code.isEmpty()) return "totp-required";
-            if (!Totp.matches(account.totp(), code, System.currentTimeMillis() / 1000)) {
+            if (!useCode(name, account.totp(), code)) {
                 guard.fail(ip);
                 return "wrong-code";
             }
         }
-        String hash = account.hash().startsWith("$SHA$") ? PasswordHasher.hash(password) : account.hash();
-        if (store.get(name) != account) return "busy";
-        guard.succeed(ip);
+        String hash = account.hash().startsWith("$") ? PasswordHasher.hash(password) : account.hash();
+        if (!Objects.equals(store.get(name), account)) return "busy";
         store.put(account.loggedIn(name, ip, hash));
         return null;
     }
@@ -364,15 +458,59 @@ public final class AuthService {
         return null;
     }
 
+    /** Each 2FA code works once, so a code seen on a stream cannot be replayed. */
+    private boolean useCode(String name, String secret, String code) {
+        long step = Totp.step(secret, code, System.currentTimeMillis() / 1000);
+        if (step < 0) return false;
+        boolean[] fresh = {false};
+        usedSteps.compute(name.toLowerCase(Locale.ROOT), (key, last) -> {
+            if (last != null && last >= step) return last;
+            fresh[0] = true;
+            return step;
+        });
+        return fresh[0];
+    }
+
+    public String tryRecover(String name, String ip, String code, String password, String confirm) {
+        if (guard.lockedOut(ip)) return "locked-out";
+        Account account = store.get(name);
+        if (account == null || account.recovery().isEmpty()) return "no-recovery";
+        if (!password.equals(confirm)) return "password-mismatch";
+        String problem = PasswordPolicy.problem(password, name, settings);
+        if (problem != null) return problem;
+        if (!PasswordHasher.matches(code.trim().toUpperCase(Locale.ROOT), account.recovery())) {
+            guard.fail(ip);
+            return "wrong-code";
+        }
+        String hash = PasswordHasher.hash(password);
+        synchronized (store) {
+            if (!Objects.equals(store.get(name), account)) return "busy";
+            store.put(account.withSecurity("", "").loggedIn(name, ip, hash));
+        }
+        return null;
+    }
+
     public void login(Player player, String password, String code) {
         String name = player.getName();
         String ip = ip(player);
         authenticate(player, () -> tryLogin(name, ip, password, code), "logged-in");
     }
 
-    public void register(Player player, String password, String confirm) {
+    public void register(Player player, String password, String confirm, String typed) {
         String name = player.getName();
         String ip = ip(player);
+        Pending state = pending.get(player.getUniqueId());
+        if (state == null || state.setup) return;
+        if (captchaOn() && store.get(name) == null && !captcha.solve(name, typed)) {
+            // Counted like a wrong password, so codes cannot be brute forced.
+            if (++state.attempts >= settings.config().getInt("login.max-attempts", 3)) {
+                player.kickPlayer(settings.text("too-many-attempts"));
+            } else {
+                fail(player, state, "wrong-captcha");
+                prompt(player, state);
+            }
+            return;
+        }
         authenticate(player, () -> tryRegister(name, ip, password, confirm), "registered");
     }
 
@@ -405,23 +543,19 @@ public final class AuthService {
 
     public void changePassword(Player player, String oldPassword, String newPassword) {
         Account account = store.get(player.getName());
-        if (account == null) {
-            settings.send(player, "not-registered");
+        if (account == null || account.premium()) {
+            settings.send(player, account == null ? "not-registered" : "premium-no-password");
             return;
         }
         String problem = PasswordPolicy.problem(newPassword, player.getName(), settings);
         if (problem != null) {
             settings.send(player, problem);
+            changeScreen(player, problem);
             return;
         }
-        run(player, () -> PasswordHasher.matches(oldPassword, account.hash())
-                ? PasswordHasher.hash(newPassword) : "", hash -> {
-            if (hash.isEmpty()) {
-                settings.send(player, "wrong-password");
-            } else if (store.get(player.getName()) == account) {
-                store.put(account.withHash(hash));
-                settings.send(player, "password-changed");
-            }
+        checked(player, account, oldPassword, () -> PasswordHasher.hash(newPassword), hash -> {
+            store.put(account.withHash(hash));
+            settings.send(player, "password-changed");
         });
     }
 
@@ -431,14 +565,87 @@ public final class AuthService {
             settings.send(player, account == null ? "not-registered" : "premium-no-password");
             return;
         }
-        run(player, () -> PasswordHasher.matches(password, account.hash()) ? "" : "wrong-password", error -> {
-            if (!error.isEmpty()) {
-                settings.send(player, error);
-            } else if (store.get(player.getName()) == account) {
-                store.remove(player.getName());
-                player.kickPlayer(settings.text("unregistered"));
+        checked(player, account, password, () -> "ok", ok -> {
+            store.remove(player.getName());
+            player.kickPlayer(settings.text("unregistered"));
+        });
+    }
+
+    /** Password check for logged in players, counted by the lockout like a login. */
+    private void checked(Player player, Account account, String password, Supplier<String> then, Consumer<String> done) {
+        String ip = ip(player);
+        if (guard.lockedOut(ip)) {
+            settings.send(player, "locked-out");
+            return;
+        }
+        run(player, () -> {
+            if (PasswordHasher.matches(password, account.hash())) return then.get();
+            guard.fail(ip);
+            return "";
+        }, result -> {
+            if (result.isEmpty()) settings.send(player, "wrong-password");
+            else if (Objects.equals(store.get(player.getName()), account)) done.accept(result);
+            else settings.send(player, "busy");
+        });
+    }
+
+    public void premium(Player player, String password) {
+        Account account = store.get(player.getName());
+        String name = player.getName();
+        if (!optIn() || !premiumActive) {
+            settings.send(player, "premium-unavailable");
+            return;
+        }
+        if (account == null || account.premium()) {
+            settings.send(player, account == null ? "not-registered" : "premium-already");
+            return;
+        }
+        checked(player, account, password, () -> {
+            Boolean paid = Mojang.exists(name);
+            return paid == null ? "unreachable" : paid ? "paid" : "free";
+        }, result -> {
+            if (result.equals("paid")) {
+                store.put(account.withPremium(true).withoutSession());
+                player.kickPlayer(settings.text("premium-on"));
+            } else {
+                settings.send(player, result.equals("free") ? "premium-not-found" : "premium-unreachable");
             }
         });
+    }
+
+    public void cracked(Player player, String newPassword) {
+        Account account = store.get(player.getName());
+        if (!optIn() || account == null || !account.premium()) {
+            settings.send(player, "cracked-unavailable");
+            return;
+        }
+        if (!account.hash().isEmpty()) {
+            store.put(account.withPremium(false).withoutSession());
+            settings.send(player, "cracked-on");
+            return;
+        }
+        String problem = newPassword == null ? "cracked-need-password"
+                : PasswordPolicy.problem(newPassword, player.getName(), settings);
+        if (problem != null) {
+            settings.send(player, problem);
+            return;
+        }
+        run(player, () -> PasswordHasher.hash(newPassword), hash -> {
+            store.put(account.withPremium(false).withHash(hash).withoutSession());
+            settings.send(player, "cracked-on");
+        });
+    }
+
+    /** Admin rescue for someone who turned premium on without owning the account. */
+    public void adminCracked(CommandSender sender, String name) {
+        Account account = store.get(name);
+        if (account == null || !account.premium()) {
+            settings.send(sender, "unknown-account");
+            return;
+        }
+        if (account.hash().isEmpty()) store.remove(name);
+        else store.put(account.withPremium(false).withoutSession());
+        settings.send(sender, "admin-done");
     }
 
     public void twoFactor(Player player, String[] args) {
@@ -448,14 +655,15 @@ public final class AuthService {
             return;
         }
         UUID id = player.getUniqueId();
-        long now = System.currentTimeMillis() / 1000;
-        if (args.length == 0 && account.totp().isEmpty()) {
+        if (args.length == 0 && !account.totp().isEmpty()) {
+            settings.send(player, "totp-already");
+        } else if (args.length == 0) {
             String secret = Totp.newSecret();
             newSecrets.put(id, secret);
             settings.copy(player, "totp-secret", secret);
         } else if (args.length == 2 && args[0].equalsIgnoreCase("confirm")) {
             String secret = newSecrets.get(id);
-            if (secret == null || !Totp.matches(secret, args[1], now)) {
+            if (secret == null || !useCode(player.getName(), secret, args[1])) {
                 settings.send(player, "wrong-code");
                 return;
             }
@@ -465,7 +673,7 @@ public final class AuthService {
         } else if (args.length == 2 && args[0].equalsIgnoreCase("off") && !account.totp().isEmpty()) {
             if (guard.lockedOut(ip(player))) {
                 settings.send(player, "locked-out");
-            } else if (!Totp.matches(account.totp(), args[1], now)) {
+            } else if (!useCode(player.getName(), account.totp(), args[1])) {
                 guard.fail(ip(player));
                 settings.send(player, "wrong-code");
             } else {
@@ -482,38 +690,16 @@ public final class AuthService {
             return;
         }
         String code = Totp.newSecret().substring(0, 16);
-        run(player, () -> PasswordHasher.matches(password, account.hash()) ? PasswordHasher.hash(code) : "", hash -> {
-            if (hash.isEmpty()) {
-                settings.send(player, "wrong-password");
-            } else if (store.get(player.getName()) == account) {
-                store.put(account.withSecurity(account.totp(), hash));
-                settings.copy(player, "recovery-code", code);
-            }
+        checked(player, account, password, () -> PasswordHasher.hash(code), hash -> {
+            store.put(account.withSecurity(account.totp(), hash));
+            settings.copy(player, "recovery-code", code);
         });
     }
 
-    public void recover(Player player, String code, String password) {
-        Account account = store.get(player.getName());
+    public void recover(Player player, String code, String password, String confirm) {
+        String name = player.getName();
         String ip = ip(player);
-        if (account == null || account.recovery().isEmpty() || guard.lockedOut(ip)) {
-            settings.send(player, guard.lockedOut(ip) ? "locked-out" : "no-recovery");
-            return;
-        }
-        String problem = PasswordPolicy.problem(password, player.getName(), settings);
-        if (problem != null) {
-            settings.send(player, problem);
-            return;
-        }
-        authenticate(player, () -> {
-            if (!PasswordHasher.matches(code.toUpperCase(Locale.ROOT), account.recovery())) {
-                guard.fail(ip);
-                return "wrong-code";
-            }
-            String hash = PasswordHasher.hash(password);
-            if (store.get(player.getName()) != account) return "busy";
-            store.put(account.withSecurity("", "").loggedIn(player.getName(), ip, hash));
-            return null;
-        }, "password-changed");
+        authenticate(player, () -> tryRecover(name, ip, code, password, confirm), "password-changed");
     }
 
     private void run(Player player, Supplier<String> work, Consumer<String> done) {
@@ -529,29 +715,38 @@ public final class AuthService {
                 try {
                     result = work.get();
                 } catch (RuntimeException e) {
-                    working.remove(id);
+                    working.remove(id, player);
                     plugin.getLogger().log(java.util.logging.Level.SEVERE, "Password check failed", e);
                     return;
                 }
-                if (!plugin.isEnabled()) return;
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    working.remove(id);
+                tasks.run(player, () -> {
+                    working.remove(id, player);
                     if (player.isOnline() && pending.get(id) == before) done.accept(result);
-                });
+                }, () -> working.remove(id, player));
             });
         } catch (RejectedExecutionException e) {
-            working.remove(id);
+            working.remove(id, player);
             settings.send(player, "busy");
         }
     }
 
     public void shutdown() {
         hashing.shutdownNow();
-        for (Player player : Bukkit.getOnlinePlayers()) unlock(player);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            try {
+                leave(player);
+            } catch (IllegalStateException e) {
+                plugin.getLogger().fine("Player belongs to another region at shutdown: " + player.getName());
+            }
+        }
         pending.clear();
         premium.clear();
         passed.clear();
         newSecrets.clear();
         working.clear();
+    }
+
+    public void forget(String name) {
+        passed.remove(name.toLowerCase(Locale.ROOT));
     }
 }

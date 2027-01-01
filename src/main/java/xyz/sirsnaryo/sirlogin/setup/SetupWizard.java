@@ -10,6 +10,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import xyz.sirsnaryo.sirlogin.platform.Tasks;
 import xyz.sirsnaryo.sirlogin.auth.AuthService;
 import xyz.sirsnaryo.sirlogin.config.Settings;
 
@@ -42,12 +43,14 @@ public final class SetupWizard implements Listener {
     private final AuthService auth;
     private final boolean paper;
     private final Runnable applyPremium;
+    private final Tasks tasks;
     private final Map<UUID, Map<String, String>> answers = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
     private String code;
     private int badCodes;
 
-    public SetupWizard(JavaPlugin plugin, Settings settings, AuthService auth, boolean paper, Runnable applyPremium) {
+    public SetupWizard(JavaPlugin plugin, Settings settings, AuthService auth, boolean paper, Runnable applyPremium, Tasks tasks) {
+        this.tasks = tasks;
         this.plugin = plugin;
         this.settings = settings;
         this.auth = auth;
@@ -149,7 +152,10 @@ public final class SetupWizard implements Listener {
         }
         answers.remove(player.getUniqueId());
         code = null;
-        player.setOp(true);
+        // Only carry OP over from the offline-mode entry of this name (premium UUIDs differ). Never grant new OP.
+        UUID offline = UUID.nameUUIDFromBytes(("OfflinePlayer:" + player.getName())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (Bukkit.getOfflinePlayer(offline).isOp()) tasks.global(() -> player.setOp(true));
         applyPremium.run();
         settings.send(player, "setup-done");
         auth.finishSetup(player, !"false".equals(chosen.get("premium")));
@@ -162,7 +168,7 @@ public final class SetupWizard implements Listener {
         if (settings.setupDone() || !auth.isLocked(player)) return;
         event.setCancelled(true);
         String typed = event.getMessage().trim();
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        tasks.run(player, () -> {
             if (!player.isOnline() || !auth.inSetup(player) || answers.containsKey(player.getUniqueId())) return;
             if (typed.equals(code)) {
                 answers.put(player.getUniqueId(), new LinkedHashMap<>());

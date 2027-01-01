@@ -17,8 +17,14 @@ final class Encryption {
     }
 
     static void install(Channel channel, byte[] secret) throws GeneralSecurityException {
-        Cipher decrypt = cipher(Cipher.DECRYPT_MODE, secret);
-        Cipher encrypt = cipher(Cipher.ENCRYPT_MODE, secret);
+        install(channel, secret, secret, secret, secret);
+    }
+
+    /** 26.4 uses a separate key and IV for each direction. */
+    static void install(Channel channel, byte[] readKey, byte[] readIv, byte[] writeKey, byte[] writeIv)
+            throws GeneralSecurityException {
+        Cipher decrypt = cipher(Cipher.DECRYPT_MODE, readKey, readIv);
+        Cipher encrypt = cipher(Cipher.ENCRYPT_MODE, writeKey, writeIv);
         channel.pipeline().addBefore("splitter", "sirlogin-decrypt", new ChannelInboundHandlerAdapter() {
             @Override
             public void channelRead(ChannelHandlerContext context, Object message) {
@@ -33,9 +39,9 @@ final class Encryption {
         });
     }
 
-    private static Cipher cipher(int mode, byte[] secret) throws GeneralSecurityException {
+    private static Cipher cipher(int mode, byte[] secret, byte[] iv) throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/CFB8/NoPadding");
-        cipher.init(mode, new SecretKeySpec(secret, "AES"), new IvParameterSpec(secret));
+        cipher.init(mode, new SecretKeySpec(secret, "AES"), new IvParameterSpec(iv));
         return cipher;
     }
 

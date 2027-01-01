@@ -48,7 +48,24 @@ public final class SirLoginBungee extends Plugin implements Listener {
         });
     }
 
+    private record Known(int status, long time) {
+    }
+
+    private final java.util.Map<String, Known> known = new java.util.concurrent.ConcurrentHashMap<>();
+
     private int status(String name) {
+        String key = name.toLowerCase(java.util.Locale.ROOT);
+        Known cached = known.get(key);
+        if (cached != null && System.currentTimeMillis() - cached.time() < 600_000) return cached.status();
+        int status = fetch(name);
+        if (status == 200 || status == 404 || status == 204) {
+            if (known.size() > 10_000) known.clear();
+            known.put(key, new Known(status, System.currentTimeMillis()));
+        }
+        return status;
+    }
+
+    private int fetch(String name) {
         HttpRequest request = HttpRequest.newBuilder(URI.create("https://api.mojang.com/users/profiles/minecraft/" + name))
                 .timeout(Duration.ofSeconds(5)).build();
         try {

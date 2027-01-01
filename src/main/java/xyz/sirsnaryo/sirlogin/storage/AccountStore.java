@@ -156,8 +156,23 @@ public final class AccountStore {
         return true;
     }
 
+    /** An nLogin table in the same MySQL database as ours. Call off the main thread. */
+    public int[] importNLoginTable() throws Exception {
+        if (url.startsWith("jdbc:sqlite:")) throw new SQLException("database.yml is not set to MySQL");
+        try (Connection source = DriverManager.getConnection(url, login)) {
+            return xyz.sirsnaryo.sirlogin.auth.AccountImport.nLogin(source, this);
+        }
+    }
+
     public long countByRegisterIp(String ip) {
-        return accounts.values().stream().filter(a -> a.registerIp().equals(ip)).count();
+        return accounts.values().stream().filter(a -> !a.premium() && a.registerIp().equals(ip)).count();
+    }
+
+    public java.util.List<String> sharingIp(Account account) {
+        return accounts.values().stream()
+                .filter(a -> !account.lastIp().isEmpty() && account.lastIp().equals(a.lastIp())
+                        || !account.registerIp().isEmpty() && account.registerIp().equals(a.registerIp()))
+                .map(Account::name).sorted().toList();
     }
 
     private void update(String sql, Object... values) {

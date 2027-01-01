@@ -34,6 +34,15 @@ public final class ConnectionListener implements Listener {
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
         String ip = event.getAddress().getHostAddress();
         int perIp = settings.config().getInt("security.join-limit.max-online-per-ip", 3);
+        if (!auth.trust().allows(event)) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, settings.text("proxy-only"));
+            return;
+        }
+        String pattern = settings.config().getString("security.name-pattern", "");
+        if (!pattern.isEmpty() && !event.getName().matches(pattern)) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, settings.text("bad-name"));
+            return;
+        }
         String refused = auth.guard().lockedOut(ip) ? "locked-out"
                 : !auth.guard().admit(ip) ? "too-fast"
                 : perIp > 0 && addresses.values().stream().filter(ip::equals).count() >= perIp ? "too-many-online"
@@ -59,7 +68,8 @@ public final class ConnectionListener implements Listener {
     public void onPremiumProfile(AsyncPlayerPreLoginEvent event) {
         AuthService.Premium proof = auth.premiumProof(event.getName(), event.getAddress());
         if (proof != null && paper && settings.config().getBoolean("premium.use-premium-uuid", true)) {
-            PremiumProfiles.apply(event, proof);
+            // Opt-in players already have data under their offline UUID: keep it, add only the skin.
+            PremiumProfiles.apply(event, proof, auth.optIn() ? event.getUniqueId() : proof.id());
         }
     }
 
@@ -72,6 +82,6 @@ public final class ConnectionListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         addresses.remove(event.getPlayer().getName().toLowerCase(Locale.ROOT));
-        auth.unlock(event.getPlayer());
+        auth.leave(event.getPlayer());
     }
 }

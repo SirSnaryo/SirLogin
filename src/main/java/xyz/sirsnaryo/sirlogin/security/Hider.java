@@ -8,9 +8,10 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import xyz.sirsnaryo.sirlogin.platform.Tasks;
 import xyz.sirsnaryo.sirlogin.config.Settings;
 
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -20,10 +21,12 @@ public final class Hider implements Listener {
     private final JavaPlugin plugin;
     private final Settings settings;
     private final Predicate<Player> locked;
-    private final Map<UUID, String> messages = new HashMap<>();
+    private final Map<UUID, String> messages = new ConcurrentHashMap<>();
+    private final Tasks tasks;
     private Consumer<Player> inventory;
 
-    public Hider(JavaPlugin plugin, Settings settings, Predicate<Player> locked) {
+    public Hider(JavaPlugin plugin, Settings settings, Predicate<Player> locked, Tasks tasks) {
+        this.tasks = tasks;
         this.plugin = plugin;
         this.settings = settings;
         this.locked = locked;
@@ -38,7 +41,7 @@ public final class Hider implements Listener {
             for (Player other : Bukkit.getOnlinePlayers()) {
                 if (other.equals(player)) continue;
                 player.hidePlayer(plugin, other);
-                other.hidePlayer(plugin, player);
+                tasks.run(other, () -> other.hidePlayer(plugin, player));
             }
         }
         if (inventory != null && settings.config().getBoolean("security.hide-inventory", true)) {
@@ -50,7 +53,7 @@ public final class Hider implements Listener {
         for (Player other : Bukkit.getOnlinePlayers()) {
             if (other.equals(player) || locked.test(other)) continue;
             player.showPlayer(plugin, other);
-            other.showPlayer(plugin, player);
+            tasks.run(other, () -> other.showPlayer(plugin, player));
         }
         player.updateInventory();
     }
@@ -66,7 +69,7 @@ public final class Hider implements Listener {
         if (settings.config().getBoolean("security.hide-players", true)) {
             for (Player other : Bukkit.getOnlinePlayers()) {
                 if (!other.equals(joined) && locked.test(other)) {
-                    other.hidePlayer(plugin, joined);
+                    tasks.run(other, () -> other.hidePlayer(plugin, joined));
                     joined.hidePlayer(plugin, other);
                 }
             }
