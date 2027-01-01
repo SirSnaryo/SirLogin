@@ -184,6 +184,26 @@ The `totp` and `recovery` columns are added automatically to existing databases.
 New message keys fall back to the built-in text, so an old `messages.yml` keeps
 working.
 
+
+## Maven
+
+You can use SirLogin as a dependency with [JitPack](https://jitpack.io/#SirSnaryo/SirLogin).
+
+`xml
+<repositories>
+  <repository>
+    <id>jitpack.io</id>
+    <url>https://jitpack.io</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>com.github.SirSnaryo</groupId>
+  <artifactId>SirLogin</artifactId>
+  <version>v1.2</version>
+  <scope>provided</scope>
+</dependency>
+`
 ## Build
 
 Requires Maven and JDK 21 or newer:
