@@ -1,6 +1,40 @@
 # SirLogin
 
-Login plugin for offline-mode Minecraft servers. Password accounts, premium autologin (direct or through a proxy), 2FA, recovery codes, AuthMe import, and bot protection with chat or dialog login screens.
+Login plugin for offline-mode Minecraft servers. Password accounts, premium autologin (direct or through a proxy), 2FA, recovery codes, AuthMe/nLogin import, and bot protection with chat or dialog login screens.
+
+<p align="center">
+  <img src="assets/showcase/icon.png" alt="SirLogin icon" width="180" />
+</p>
+
+## Features
+
+<p align="center">
+  <img src="assets/showcase/showcase-1.png" alt="Supported platforms" width="700" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase/showcase-2.png" alt="What players get" width="700" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase/showcase-3.png" alt="Keep players safe" width="700" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase/showcase-4.png" alt="Works with your setup" width="700" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase/showcase-5.png" alt="Easy to manage" width="700" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase/showcase-6.png" alt="Made for real servers" width="700" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase/showcase-7.png" alt="Simple setup" width="700" />
+</p>
 
 ## Supported
 
@@ -9,7 +43,7 @@ Login plugin for offline-mode Minecraft servers. Password accounts, premium auto
 - Java 21+
 - Proxy: Velocity or BungeeCord with IP forwarding on
 
-Dialog login screens and premium UUIDs need Paper or Purpur. Direct premium autologin needs [PacketEvents](https://modrinth.com/plugin/packetevents) and needs PacketEvents 2.15.1 or newer, on an offline server.
+Dialog login screens and premium UUIDs need Paper or Purpur. Direct premium autologin needs [PacketEvents](https://modrinth.com/plugin/packetevents) (2.15.1+) on an offline server.
 
 ## Setup
 
@@ -65,15 +99,15 @@ Admin actions: `reload`, `forcelogin <player>`, `forcelogout <player>`, `changep
 
 `/2fa` gives you a click-to-copy authenticator key; `/2fa confirm <code>` turns on TOTP. With 2FA on, log in with `/login <password> <2FA code>` or enter the code in the login screen. `/recovery <password>` creates a click-to-copy one-time code that resets your password and clears 2FA with `/recover <code> <new password>`.
 
-### AuthMe import
+### Import
 
-`/loginadmin import authme` imports `$SHA$` accounts from `plugins/AuthMe/authme.db` and skips names that already exist. Imported passwords are automatically rehashed to PBKDF2 when the player next logs in.
+`/loginadmin import authme` imports AuthMe accounts (including bcrypt, SHA512 and `$AUTHME$` hashes) from `plugins/AuthMe/authme.db` and skips names that already exist. `/loginadmin import nlogin` imports nLogin (SQLite) or `import nlogin mysql`. Imported passwords are automatically rehashed to PBKDF2 when the player next logs in.
 
 ### Protection
 
-`security.lockout` locks an IP after repeated wrong passwords or 2FA codes. `security.join-limit` limits joins per IP, joins globally, and concurrent players per IP. `security.hide-players`, `security.hide-inventory` (needs PacketEvents), and `security.hide-join-messages` keep locked players hidden until they log in. The setup wizard sets these from a relaxed, normal, or strict preset.
+`security.lockout` locks an IP after repeated wrong passwords or 2FA codes. `security.join-limit` limits joins per IP, joins globally, and concurrent players per IP. `security.hide-players`, `security.hide-inventory` (needs PacketEvents), and `security.hide-join-messages` keep locked players hidden until they log in. `captcha.enabled` and `security.name-pattern` add extra checks. The setup wizard sets these from a relaxed, normal, or strict preset.
 
-Accounts are stored in `plugins/SirLogin/accounts.db` (SQLite) or MySQL via `database.yml`. The `totp` and `recovery` columns are added automatically to existing databases. Messages and options are in `configuration.yml`, `messages.yml`, and `database.yml`.
+Accounts are stored in `plugins/SirLogin/accounts.db` (SQLite) or MySQL via `database.yml`. Messages and options are in `configuration.yml`, `messages.yml`, and `database.yml`.
 
 ## Build
 
