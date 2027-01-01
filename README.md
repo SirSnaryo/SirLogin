@@ -59,9 +59,6 @@ bot protection, with chat or dialog login screens.
 - **Servers:** Paper, Purpur, Spigot, Bukkit, Folia, Canvas, Leaf
 - **Proxies:** Velocity or BungeeCord, with IP forwarding on
 
-<p align="center">
-  <img src="assets/icons/servers.png" width="180" alt="">
-</p>
 
 Two things need more than the base server:
 
@@ -99,9 +96,6 @@ To skip the wizard, set `setup.completed: true` in
 `setup.require-code: false` skips the console code check. `/loginadmin reload`
 reloads the config; changes to `database.yml` need a restart.
 
-<p align="center">
-  <img src="assets/icons/setup.png" width="180" alt="">
-</p>
 
 ## Proxy setup
 
