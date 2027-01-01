@@ -52,17 +52,16 @@ bot protection, with chat or dialog login screens.
   </tr>
 </table>
 
-<p align="center">
-  <img src="assets/icons/setup.png" width="280" alt="">
-  <img src="assets/icons/servers.png" width="280" alt="">
-</p>
-
 ## Supported
 
 - **Minecraft:** 1.21.11, 26.1.1, 26.2, 26.3, 26.4
 - **Java:** 21 or newer
 - **Servers:** Paper, Purpur, Spigot, Bukkit, Folia, Canvas, Leaf
 - **Proxies:** Velocity or BungeeCord, with IP forwarding on
+
+<p align="center">
+  <img src="assets/icons/servers.png" width="180" alt="">
+</p>
 
 Two things need more than the base server:
 
@@ -99,6 +98,10 @@ To skip the wizard, set `setup.completed: true` in
 `plugins/SirLogin/configuration.yml` and edit the config directly.
 `setup.require-code: false` skips the console code check. `/loginadmin reload`
 reloads the config; changes to `database.yml` need a restart.
+
+<p align="center">
+  <img src="assets/icons/setup.png" width="180" alt="">
+</p>
 
 ## Proxy setup
 
